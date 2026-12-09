@@ -1,8 +1,9 @@
 import { BookingStatus, PaymentStatus, Prisma, SpaceStatus, UserRole } from "@prisma/client";
+import { rejectUntrustedMutation } from "@/lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { calculateBookingPrice, MAX_BOOKING_HOURS } from "@/lib/booking";
+import { calculateBookingPrice, MAX_BOOKING_HOURS, presentBookingStatus } from "@/lib/booking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,11 +19,6 @@ export async function GET(request: NextRequest) {
   const userId = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   if (!userId) return NextResponse.json({ error: "Sign in to view your bookings." }, { status: 401 });
   try {
-    const now = new Date();
-    await prisma.booking.updateMany({
-      where: { status: BookingStatus.PENDING_PAYMENT, paymentStatus: PaymentStatus.PENDING, holdExpiresAt: { lte: now } },
-      data: { status: BookingStatus.EXPIRED },
-    });
     const bookings = await prisma.booking.findMany({
       where: { driverId: userId },
       select: {
@@ -33,13 +29,21 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 100,
     });
-    return NextResponse.json({ bookings });
+    const now = new Date();
+    return NextResponse.json({
+      bookings: bookings.map((booking) => ({
+        ...booking,
+        status: presentBookingStatus(booking, now),
+      })),
+    });
   } catch {
     return NextResponse.json({ error: "Your bookings are temporarily unavailable." }, { status: 503 });
   }
 }
 
 export async function POST(request: NextRequest) {
+  const rejected = rejectUntrustedMutation(request);
+  if (rejected) return rejected;
   const userId = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   if (!userId) return NextResponse.json({ error: "Sign in before booking a space." }, { status: 401 });
   let body: unknown;

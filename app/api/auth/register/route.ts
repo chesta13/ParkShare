@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectUntrustedMutation } from "@/lib/request-origin";
 import { UserRole } from "@prisma/client";
 import { assertSessionSecretConfigured, createSessionToken, hashPassword, SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/auth";
 import { consumeRateLimit, getRequestClientKey, rateLimitResponse } from "@/lib/rate-limit";
@@ -7,6 +8,8 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
+  const rejected = rejectUntrustedMutation(request);
+  if (rejected) return rejected;
   const clientKey = getRequestClientKey(request.headers);
   if (clientKey) {
     const ipLimit = consumeRateLimit(`auth:register:ip:${clientKey}`, 10, 60 * 60 * 1000);

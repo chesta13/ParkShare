@@ -1,7 +1,8 @@
-import { BookingStatus, PaymentStatus, UserRole } from "@prisma/client";
+import { UserRole } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { presentBookingStatus } from "@/lib/booking";
 
 export const runtime = "nodejs";
 
@@ -14,11 +15,6 @@ export async function GET(request: NextRequest) {
     if (!user || (user.role !== UserRole.OWNER && user.role !== UserRole.BOTH)) {
       return NextResponse.json({ error: "An owner account is required to view incoming bookings." }, { status: 403 });
     }
-
-    await prisma.booking.updateMany({
-      where: { status: BookingStatus.PENDING_PAYMENT, paymentStatus: PaymentStatus.PENDING, holdExpiresAt: { lte: new Date() } },
-      data: { status: BookingStatus.EXPIRED },
-    });
 
     const bookings = await prisma.booking.findMany({
       where: { space: { ownerId: userId } },
@@ -39,7 +35,13 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ bookings });
+    const now = new Date();
+    return NextResponse.json({
+      bookings: bookings.map((booking) => ({
+        ...booking,
+        status: presentBookingStatus(booking, now),
+      })),
+    });
   } catch {
     return NextResponse.json({ error: "Incoming bookings could not be loaded right now." }, { status: 503 });
   }

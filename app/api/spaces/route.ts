@@ -1,4 +1,5 @@
 import { BookingStatus, SpaceStatus, UserRole } from "@prisma/client";
+import { rejectUntrustedMutation } from "@/lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -99,6 +100,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const rejected = rejectUntrustedMutation(request);
+  if (rejected) return rejected;
   const userId = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   if (!userId) return NextResponse.json({ error: "Sign in before creating a listing." }, { status: 401 });
 
