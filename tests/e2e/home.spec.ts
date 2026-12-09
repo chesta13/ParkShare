@@ -31,6 +31,7 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   expect(invalidPriceResponse.status()).toBe(400);
 
   const unique = Date.now();
+  const locality = `CI Test Locality ${unique}`;
   const ownerPassword = "ParkShare-CI-Owner-123!";
   const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
   start.setMinutes(0, 0, 0);
@@ -41,10 +42,14 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   await page.getByLabel("Email").fill(`owner-${unique}@example.com`);
   await page.getByLabel(/Password/).fill(ownerPassword);
   await page.getByLabel("I want to").selectOption("OWNER");
+  const ownerRegistration = page.waitForResponse((response) =>
+    response.url().endsWith("/api/auth/register") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Create account" }).click();
+  const ownerRegistrationResponse = await ownerRegistration;
+  expect(ownerRegistrationResponse.status(), await ownerRegistrationResponse.text()).toBe(201);
   await page.getByRole("link", { name: /List my space/ }).click();
 
-  await page.getByLabel("Area / locality").fill("CI Test Locality");
+  await page.getByLabel("Area / locality").fill(locality);
   await page.getByLabel("City").fill("Test City");
   await page.getByLabel("Address or access description").fill("Use the marked driveway entrance.");
   await page.getByLabel("Listing title").fill(`CI Test Parking ${unique}`);
@@ -64,7 +69,7 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   await expect(page.getByText("Status: ACTIVE")).toBeVisible();
   await page.getByRole("button", { name: "Pause listing" }).click();
   await expect(page.getByText("Status: PAUSED")).toBeVisible();
-  const pausedSearchResponse = await page.request.get(`/api/spaces?locality=CI%20Test%20Locality&startAt=${encodeURIComponent(start.toISOString())}&endAt=${encodeURIComponent(end.toISOString())}`);
+  const pausedSearchResponse = await page.request.get(`/api/spaces?locality=${encodeURIComponent(locality)}&startAt=${encodeURIComponent(start.toISOString())}&endAt=${encodeURIComponent(end.toISOString())}`);
   expect(pausedSearchResponse.ok()).toBeTruthy();
   const pausedSearchResult = await pausedSearchResponse.json() as { spaces: Array<{ title: string }> };
   expect(pausedSearchResult.spaces.some((space) => space.title === `CI Test Parking ${unique}`)).toBe(false);
@@ -80,9 +85,18 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   await page.getByRole("button", { name: "Create account" }).click();
   const driverRegistrationResponse = await driverRegistrationPromise;
   expect(driverRegistrationResponse.status()).toBe(201);
-  const unauthorizedPauseResponse = await page.request.post(`/api/spaces/${createdSpace.id}/pause`);
+  const pauseUrl = `/api/spaces/${createdSpace.id}/pause`;
+  const origin = new URL(page.url()).origin;
+  const rejectedOrigin = await page.request.post(pauseUrl, {
+    headers: { Origin: "https://untrusted.example" },
+  });
+  expect(rejectedOrigin.status()).toBe(403);
+  expect(await rejectedOrigin.json()).toEqual({ error: "Untrusted request origin." });
+  const unauthorizedPauseResponse = await page.request.post(pauseUrl, {
+    headers: { Origin: origin },
+  });
   expect(unauthorizedPauseResponse.status()).toBe(403);
-  await page.getByLabel("Destination").fill("CI Test Locality");
+  await page.getByLabel("Destination").fill(locality);
   await page.getByLabel("Start time").fill(localDateTime(start));
   await page.getByLabel("End time").fill(localDateTime(end));
   await page.getByLabel("Vehicle type").selectOption("bike");
@@ -113,6 +127,9 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   await expect(bookingActivity.getByRole("heading", { name: "Recent booking activity" })).toBeVisible();
   await expect(bookingActivity.getByRole("heading", { name: `CI Test Parking ${unique}`, exact: true })).toBeVisible();
   await expect(bookingActivity.getByText(/Status: PENDING_PAYMENT · Payment: PENDING/)).toBeVisible();
+  await ownerPage.getByRole("button", { name: "Sign out" }).click();
+  await expect(ownerPage.getByRole("link", { name: "Sign in" })).toBeVisible();
+  expect((await ownerPage.request.get("/api/owner/bookings")).status()).toBe(401);
   await ownerContext.close();
 
   await page.getByRole("link", { name: "My bookings" }).click();
@@ -122,7 +139,7 @@ test("owner can publish a listing and a driver can create and cancel a booking h
   await expect(page.getByText(/Status: CANCELLED/)).toBeVisible();
 
   await page.goto("/");
-  await page.getByLabel("Destination").fill("CI Test Locality");
+  await page.getByLabel("Destination").fill(locality);
   await page.getByLabel("Start time").fill(localDateTime(start));
   await page.getByLabel("End time").fill(localDateTime(end));
   await page.getByRole("button", { name: "Find parking" }).click();

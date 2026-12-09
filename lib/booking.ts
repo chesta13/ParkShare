@@ -34,3 +34,18 @@ export function calculateBookingPrice(hourlyRateMinor: number, range: TimeRange)
   if (![subtotalMinor, platformFeeMinor, totalMinor].every(Number.isSafeInteger)) return null;
   return { billableHours, subtotalMinor, platformFeeMinor, totalMinor };
 }
+
+/** Show elapsed payment holds as expired without writing during a booking read. */
+export function presentBookingStatus<T extends string>(
+  booking: { status: T; paymentStatus: string; holdExpiresAt: Date | null },
+  now: Date,
+): T | "EXPIRED" {
+  if (
+    booking.status === "PENDING_PAYMENT" &&
+    booking.paymentStatus === "PENDING" &&
+    booking.holdExpiresAt &&
+    booking.holdExpiresAt <= now
+  ) return "EXPIRED";
+
+  return booking.status;
+}
